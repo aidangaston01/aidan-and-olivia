@@ -22,6 +22,14 @@ wish lists of movies/shows/games for each other, and our photos.
 
 Want to look around without the key? Add `?demo` to the address: it runs with data saved only in that browser.
 
+## Phone alerts 📱
+Tap **📱 Phone alerts** at the bottom of the site, then **Turn on my alerts**. Install the free **ntfy** app
+(iPhone / Android), tap **+**, and subscribe to the topic the site shows you. After that, whenever the *other*
+person adds or changes something, your phone gets a notification. Each of you turns this on from your own phone.
+- Your topic is a long random name stored in the private data repo, never in this public code. Treat it like a password.
+- Alerts go through the public ntfy.sh server. Untick "Show the details" to get only short alerts like "Olivia added a photo".
+- Alerts only go out when a change is made on the website, not if someone edits the data repo on GitHub directly.
+
 ## Changing things
 - Data repo name: `DATA_REPO` at the top of `couple-api.js`.
 - Names, colors and the 50 feelings: top of the script in `index.html`.

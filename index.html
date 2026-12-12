@@ -177,6 +177,16 @@ dialog{border:1px solid var(--line);border-radius:24px;background:#1f1758;color:
 dialog::backdrop{background:rgba(8,5,25,.7)}
 dialog h3{font-size:20px}
 .drow{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+#dlgAlerts{width:min(480px,calc(100vw - 32px))}
+#dlgAlerts p,#dlgAlerts li{color:var(--mute);font-size:14.5px;line-height:1.5}
+#dlgAlerts ol{padding-left:20px;margin:10px 0}
+#dlgAlerts li{margin:8px 0}
+#dlgAlerts a{color:var(--pink)}
+.topic{display:flex;gap:8px;align-items:center;margin-top:6px}
+.topic code{flex:1;background:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:12px;padding:9px 12px;color:var(--ink);font-size:14px;word-break:break-all;user-select:all}
+.chk{display:flex!important;align-items:center;gap:10px;cursor:pointer;color:var(--ink)!important}
+.chk input{width:20px;height:20px;accent-color:var(--pink)}
+.drow.wrap{flex-wrap:wrap;justify-content:space-between}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.sky{display:none}}
 </style>
 </head>
@@ -266,7 +276,7 @@ dialog h3{font-size:20px}
     <div class="gal" id="gal"></div>
   </section>
 </main>
-<footer>Made with 💙💜 for Aidan &amp; Olivia · <button class="ghost" id="refresh">Refresh</button><button class="ghost" id="lock">Lock this device</button></footer>
+<footer>Made with 💙💜 for Aidan &amp; Olivia · <button class="ghost" id="alerts">📱 Phone alerts</button><button class="ghost" id="refresh">Refresh</button><button class="ghost" id="lock">Lock this device</button></footer>
 </div>
 
 <div class="lb" id="lb" hidden>
@@ -276,6 +286,7 @@ dialog h3{font-size:20px}
   <div class="lbin"><img id="lbImg" alt=""><form class="lbrow" id="capForm"><input id="capIn" maxlength="80" aria-label="Caption"><button class="btn">Save caption</button><button type="button" class="ghost" id="delPhoto">Delete photo</button></form></div>
 </div>
 <dialog id="dlgDay"><form method="dialog" id="dayForm"><h3>💞 When did we get together?</h3><label>Our day<input type="date" id="dayIn"></label><div class="drow"><button class="ghost" value="cancel">Cancel</button><button class="btn" value="ok">Save</button></div></form></dialog>
+<dialog id="dlgAlerts"><div id="alertsBody"></div></dialog>
 <div id="toast" role="status"></div>
 
 <script src="couple-api.js"></script>
@@ -378,10 +389,10 @@ async function start() {
   $("#gate").hidden = true; $("#app").hidden = false;
   renderAll(); sync(CoupleAPI.demo ? "Demo · saved in this browser" : "Synced ♥");
 }
-async function change(fn, msg, okMsg) {
+async function change(fn, msg, okMsg, alert) {
   if (busy) { toast("One sec, still saving…"); return false; }
   busy = true; sync("Saving…");
-  try { S = await CoupleAPI.update(fn, msg); renderAll(); sync("Saved ♥"); if (okMsg) toast(okMsg); return true; }
+  try { S = await CoupleAPI.update(fn, msg); renderAll(); sync("Saved ♥"); if (okMsg) toast(okMsg); if (alert) alertPartner(alert); return true; }
   catch (e) { sync("Not saved"); toast(e.message || "Couldn't save."); if (e.status === 401) { CoupleAPI.disconnect(); showGate(e.message); } return false; }
   finally { busy = false; }
 }
@@ -394,6 +405,64 @@ async function refresh(quiet) {
 }
 setInterval(() => { if (!document.hidden && !$("#app").hidden) refresh(true); }, 30000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("#app").hidden) refresh(true); });
+
+/* ---------- phone alerts (ntfy.sh) ----------
+ * Each person can turn on alerts. That stores a long random ntfy "topic" for them in the PRIVATE data repo
+ * (S.notify[name]); they subscribe to it in the free ntfy app. When one of you saves a change, the site
+ * sends a push to the OTHER person's topic. The topic acts like a password, so it is never in this public code. */
+const NTFY = "https://ntfy.sh";
+const SITE = location.origin + location.pathname;
+const alertCfg = p => (S && S.notify && S.notify[p] && S.notify[p].topic) ? S.notify[p] : null;
+const say = (full, short, tag) => ({ full, short, tag });
+function ntfySend(topic, message, tag) {
+  // JSON body without a Content-Type header = a "simple" CORS request, so no preflight is needed
+  return fetch(NTFY + "/", { method: "POST", body: JSON.stringify({ topic, title: "Aidan & Olivia", message, tags: [tag || "purple_heart"], click: SITE }) })
+    .then(r => { if (!r.ok) throw new Error("ntfy said " + r.status); });
+}
+function alertPartner(a) {
+  const to = other(me), cfg = alertCfg(to);
+  if (!cfg) return;
+  ntfySend(cfg.topic, cfg.details === false ? a.short : a.full, a.tag).catch(() => {});   // best effort: never block a save
+}
+function newTopic() {
+  const abc = "abcdefghijkmnpqrstuvwxyz23456789", b = crypto.getRandomValues(new Uint8Array(22));
+  return "us-" + Array.from(b, x => abc[x % abc.length]).join("");
+}
+function renderAlerts() {
+  const cfg = alertCfg(me), them = other(me), theirs = alertCfg(them), body = $("#alertsBody");
+  const status = `<p>${HEART[them]} ${them}: alerts are <b>${theirs ? "on" : "off"}</b>${theirs ? "" : " (they can turn them on from their phone)"}.</p>`;
+  if (!cfg) {
+    body.innerHTML = `<h3>📱 Phone alerts for ${esc(me)}</h3>
+      <p>Get a notification on your phone whenever ${esc(them)} adds or changes something here. It uses <b>ntfy</b>, a free app. You don't need an account.</p>${status}
+      <div class="drow"><button class="ghost" data-al="close">Close</button><button class="btn" data-al="on">Turn on my alerts</button></div>`;
+    return;
+  }
+  body.innerHTML = `<h3>📱 Phone alerts for ${esc(me)}: on 💜</h3>
+    <ol>
+      <li>Install <b>ntfy</b>: <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a> · <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a></li>
+      <li>Open ntfy, tap <b>+</b>, and subscribe to this topic (leave the server as ntfy.sh):
+        <div class="topic"><code id="topicTxt">${esc(cfg.topic)}</code><button class="ghost" data-al="copy">Copy</button></div></li>
+      <li>Allow notifications when your phone asks, then tap <b>Send me a test</b> below.</li>
+    </ol>
+    <p>Keep this topic private: anyone who knows it can read your alerts.</p>
+    <label class="chk"><input type="checkbox" id="alDetails" ${cfg.details === false ? "" : "checked"}> Show the details in my alerts (turn off to see only what kind of thing changed, like "${esc(them)} added a photo")</label>
+    ${status}
+    <div class="drow wrap"><button class="ghost" data-al="off">Turn off</button><span style="display:flex;gap:10px"><button class="ghost" data-al="test">Send me a test</button><button class="btn" data-al="close">Done</button></span></div>`;
+}
+$("#alerts").onclick = () => { renderAlerts(); $("#dlgAlerts").showModal(); };
+$("#dlgAlerts").addEventListener("click", async e => {
+  if (e.target.id === "dlgAlerts") return $("#dlgAlerts").close();
+  const b = e.target.closest("[data-al]"); if (!b) return;
+  const act = b.dataset.al, cfg = alertCfg(me);
+  if (act === "close") $("#dlgAlerts").close();
+  else if (act === "on") { const topic = newTopic(); await change(s => { s.notify = s.notify || {}; s.notify[me] = { topic, details: true }; }, `${me} turned on alerts`, "Alerts on 📱"); renderAlerts(); }
+  else if (act === "off") { if (confirm("Turn off your phone alerts?")) { await change(s => { if (s.notify) delete s.notify[me]; }, `${me} turned off alerts`, "Alerts off"); renderAlerts(); } }
+  else if (act === "copy") { try { await navigator.clipboard.writeText(cfg.topic); toast("Copied 📋"); } catch (er) { getSelection().selectAllChildren($("#topicTxt")); toast("Selected: copy it now"); } }
+  else if (act === "test" && cfg) { b.disabled = true; try { await ntfySend(cfg.topic, `Test alert for ${me} ${HEART[me]} Alerts are working!`, "bell"); toast("Test sent! Check your phone 📱"); } catch (er) { toast("Couldn't send the test. Check your connection."); } b.disabled = false; }
+});
+$("#dlgAlerts").addEventListener("change", e => {
+  if (e.target.id === "alDetails") { const on = e.target.checked; change(s => { if (s.notify && s.notify[me]) s.notify[me].details = on; }, `${me} alert settings`, on ? "Alerts will show details" : "Alerts will be short"); }
+});
 
 /* ---------- render ---------- */
 function renderAll() { renderHeader(); renderNow(); renderEmo(); renderFeed(); renderDay(); renderWishes(); renderGallery(); }
@@ -473,7 +542,8 @@ $("#moodForm").addEventListener("submit", async e => {
   e.preventDefault(); if (!pick) return;
   const r = { id: uid(), who: me, feeling: pick, emoji: EMO[pick], note: $("#moodNote").value.trim(), at: Date.now() };
   burstAt($("#moodBtn"));
-  if (await change(s => { s.reactions.push(r); if (s.reactions.length > 500) s.reactions = s.reactions.slice(-500); }, `${me} feels ${pick}`, `Sent! ${r.emoji}`)) { pick = null; $("#moodNote").value = ""; renderEmo(); }
+  if (await change(s => { s.reactions.push(r); if (s.reactions.length > 500) s.reactions = s.reactions.slice(-500); }, `${me} feels ${pick}`, `Sent! ${r.emoji}`,
+      say(`${HEART[me]} ${me} is feeling ${r.feeling} ${r.emoji}${r.note ? ": " + r.note : ""}`, `${HEART[me]} ${me} shared how they feel`, "heart"))) { pick = null; $("#moodNote").value = ""; renderEmo(); }
 });
 
 /* ---------- day tracker ---------- */
@@ -488,7 +558,8 @@ $("#evForm").addEventListener("submit", async e => {
   e.preventDefault();
   const x = { id: uid(), who: me, date: day, time: $("#evTime").value, text: $("#evText").value.trim(), at: Date.now() };
   if (!x.text || !x.time) return;
-  if (await change(s => s.events.push(x), `${me} added to ${day}`, "Added ✨")) { $("#evText").value = ""; $("#evTime").value = ""; renderDay(); }
+  if (await change(s => s.events.push(x), `${me} added to ${day}`, "Added ✨",
+      say(`📅 ${me} added to ${x.date === ymd(new Date()) ? "today" : x.date}: ${x.time} · ${x.text}`, `📅 ${me} added to the day tracker`, "calendar"))) { $("#evText").value = ""; $("#evTime").value = ""; renderDay(); }
 });
 
 /* ---------- wishes ---------- */
@@ -497,23 +568,26 @@ $("#wcols").addEventListener("submit", async e => {
   const w = { id: uid(), from: me, type: f.elements.type.value, title: f.elements.title.value.trim(), note: f.elements.note.value.trim(), done: false, at: Date.now() };
   if (!w.title) return;
   burstAt(f.querySelector(".btn"));
-  await change(s => s.wishes.push(w), `${me} added a wish`, "Added to your wish list 💫");
+  await change(s => s.wishes.push(w), `${me} added a wish`, "Added to your wish list 💫",
+    say(`${TYPES[w.type] ? TYPES[w.type][0] : "💫"} ${me} wants you to try: ${w.title}${w.note ? " (" + w.note + ")" : ""}`, `💫 ${me} added to their wish list for you`, "sparkles"));
 });
 
 /* ---------- clicks (delete / done / photos) ---------- */
 document.addEventListener("click", async e => {
   const b = e.target.closest("button"); const d = b ? b.dataset : {};
-  if (d.delR) await change(s => { s.reactions = s.reactions.filter(x => x.id !== d.delR); }, "Remove feeling", "Removed");
-  else if (d.delEv) await change(s => { s.events = s.events.filter(x => x.id !== d.delEv); }, "Remove event", "Removed");
-  else if (d.delW) { if (confirm("Remove this from your wish list?")) await change(s => { s.wishes = s.wishes.filter(x => x.id !== d.delW); }, "Remove wish", "Removed"); }
-  else if (d.done) { const r = b.getBoundingClientRect(); const was = (S.wishes.find(x => x.id === d.done) || {}).done;
-    if (await change(s => { const w = s.wishes.find(x => x.id === d.done); if (w) { w.done = !w.done; w.doneAt = Date.now(); } }, "Wish done", was ? null : "Yay! 🎉") && !was) burst(r.left + r.width / 2, r.top + r.height / 2, ["🎉","💖","✨","💜","💙"]); }
+  const gone = what => say(`🗑️ ${me} removed ${what}`, `🗑️ ${me} removed something`, "wastebasket");
+  if (d.delR) await change(s => { s.reactions = s.reactions.filter(x => x.id !== d.delR); }, "Remove feeling", "Removed", gone("a feeling"));
+  else if (d.delEv) { const ev = S.events.find(x => x.id === d.delEv); await change(s => { s.events = s.events.filter(x => x.id !== d.delEv); }, "Remove event", "Removed", gone(ev ? `"${ev.text}" from the day tracker` : "an event")); }
+  else if (d.delW) { const wi = S.wishes.find(x => x.id === d.delW); if (confirm("Remove this from your wish list?")) await change(s => { s.wishes = s.wishes.filter(x => x.id !== d.delW); }, "Remove wish", "Removed", gone(wi ? `"${wi.title}" from the wish lists` : "a wish")); }
+  else if (d.done) { const r = b.getBoundingClientRect(); const wd = S.wishes.find(x => x.id === d.done) || {}, was = wd.done;
+    if (await change(s => { const w = s.wishes.find(x => x.id === d.done); if (w) { w.done = !w.done; w.doneAt = Date.now(); } }, "Wish done", was ? null : "Yay! 🎉",
+        was ? say(`↩️ ${me} un-ticked ${wd.title}`, `↩️ ${me} updated the wish lists`, "leftwards_arrow_with_hook") : say(`✅ ${me} ticked off ${wd.title}! 🎉`, `✅ ${me} ticked something off the wish lists`, "white_check_mark")) && !was) burst(r.left + r.width / 2, r.top + r.height / 2, ["🎉","💖","✨","💜","💙"]); }
   const fig = e.target.closest(".pol"); if (fig) openLb(+fig.dataset.i);
 });
 
 /* ---------- header bits ---------- */
 $("#days").onclick = () => { $("#dayIn").value = S.together || ""; $("#dlgDay").showModal(); };
-$("#dlgDay").addEventListener("close", () => { if ($("#dlgDay").returnValue === "ok" && $("#dayIn").value) change(s => { s.together = $("#dayIn").value; }, "Set our day", "Saved our day 💞"); });
+$("#dlgDay").addEventListener("close", () => { if ($("#dlgDay").returnValue === "ok" && $("#dayIn").value) change(s => { s.together = $("#dayIn").value; }, "Set our day", "Saved our day 💞", say(`💞 ${me} set your special day: ${$("#dayIn").value}`, `💞 ${me} set your special day`, "two_hearts")); });
 $("#swap").onclick = () => { me = other(me); try { localStorage.setItem("us-me", me); } catch (e) {} renderAll(); toast("Hi " + me + " " + HEART[me]); };
 $("#refresh").onclick = () => refresh(false).then(() => toast("Up to date ♥"));
 $("#lock").onclick = () => { if (confirm("Lock this device? You'll need the secret key again.")) { CoupleAPI.disconnect(); showGate(); } };
@@ -540,7 +614,7 @@ $("#upl").addEventListener("change", async e => {
   try {
     const blob = await resize(f), file = "photos/" + uid() + ".jpg";
     await CoupleAPI.uploadPhoto(file, blob);
-    await change(s => s.photos.unshift({ id: uid(), file, caption, by: me }), "Add photo", "Photo added 📸");
+    await change(s => s.photos.unshift({ id: uid(), file, caption, by: me }), "Add photo", "Photo added 📸", say(`📸 ${me} added a photo: ${caption}`, `📸 ${me} added a photo`, "camera"));
   } catch (er) { toast(er.message || "Upload failed."); }
   $("#uplMsg").textContent = "";
 });
@@ -557,13 +631,13 @@ $("#lbN").onclick = () => openLb((lbIdx + 1) % S.photos.length);
 document.addEventListener("keydown", e => { if ($("#lb").hidden) return; if (e.key === "Escape") closeLb(); if (e.key === "ArrowLeft") $("#lbP").click(); if (e.key === "ArrowRight") $("#lbN").click(); });
 $("#capForm").addEventListener("submit", async e => {
   e.preventDefault(); const p = S.photos[lbIdx]; if (!p) return; const cap = $("#capIn").value.trim().slice(0, 80);
-  await change(s => { const x = s.photos.find(y => y.id === p.id); if (x) x.caption = cap; }, "Edit caption", "Caption saved 💕");
+  await change(s => { const x = s.photos.find(y => y.id === p.id); if (x) x.caption = cap; }, "Edit caption", "Caption saved 💕", say(`✏️ ${me} changed a caption to: ${cap}`, `✏️ ${me} changed a photo caption`, "pencil2"));
 });
 $("#delPhoto").onclick = async () => {
   const p = S.photos[lbIdx]; if (!p || !confirm("Delete this photo for both of you?")) return;
   closeLb();
   try { await CoupleAPI.deletePhoto(p.file); } catch (e) {}
-  await change(s => { s.photos = s.photos.filter(x => x.id !== p.id); }, "Remove photo", "Photo removed");
+  await change(s => { s.photos = s.photos.filter(x => x.id !== p.id); }, "Remove photo", "Photo removed", say(`🗑️ ${me} removed a photo`, `🗑️ ${me} removed a photo`, "wastebasket"));
 };
 
 /* ---------- go ---------- */
